@@ -3,7 +3,7 @@
 Run from the repository root:  python3 tests/test_vendor_integrity.py
 """
 
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(REPO, 'src')
@@ -95,6 +95,19 @@ def main() -> int:
     check('guard refuses a release above the controller',
           refresh_vendor.exceeds_device_ceiling('>=3.12', manifest),
           f'a >=3.12 release must not be vendored onto {manifest.get("device_python")}')
+
+    # CI must not claim coverage of an interpreter the device cannot run: the
+    # matrix floor is the controller's version, not upstream's floor.
+    workflow = os.path.join(REPO, '.github', 'workflows', 'tests.yml')
+    if ceiling and os.path.exists(workflow):
+        matrix = re.search(r'python-version:\s*\[([^\]]+)\]', open(workflow).read())
+        versions = sorted(tuple(int(p) for p in re.search(r'\d+\.\d+', v).group(0).split('.'))
+                          for v in re.findall(r'"[^"]+"', matrix.group(1))) if matrix else []
+        check('CI matrix does not test below the controller\'s Python',
+              bool(versions) and versions[0] >= ceiling,
+              f'matrix {[".".join(map(str, v)) for v in versions]} vs controller {refresh_vendor.manifest_ceiling_or_todo(manifest)}')
+    else:
+        print('WARN  no CI matrix to compare against the recorded device_python')
 
     if not manifest.get('device_python_source'):
         print('WARN  manifest.device_python has no source note - record where the version came from')
