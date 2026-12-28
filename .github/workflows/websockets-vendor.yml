@@ -1,0 +1,57 @@
+name: websockets vendor
+on:
+  pull_request:
+    paths:
+      - requirements-dev.txt
+      - src/modules/libraries/**
+      - scripts/refresh_vendor.py
+  schedule:
+    - cron: "17 3 * * 1"          # Monday: prove the vendored tree is still intact
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to re-pin to (blank = current pin)"
+        required: false
+        default: ""
+      trim:
+        description: "Drop unused sync/ and legacy/ subpackages"
+        type: boolean
+        default: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dev requirements (the pinned upstream release)
+        run: python -m pip install -r requirements-dev.txt
+      - name: Vendored tree must match its manifest
+        run: python scripts/refresh_vendor.py --check
+      - name: Functional tests against the installed package
+        run: python tests/test_websocket_service.py
+      - name: Vendor integrity tests
+        run: python tests/test_vendor_integrity.py
+
+  refresh:
+    # Only runs when a pin changes or a maintainer asks for a new version.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.head_ref, 'websockets'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Re-vendor from the release artefact
+        run: |
+          python scripts/refresh_vendor.py \
+            ${{ inputs.version && format('--to {0}', inputs.version) || '' }} \
+            ${{ inputs.trim && '--trim' || '' }} --test
+      - name: Verify the regenerated tree
+        run: python scripts/refresh_vendor.py --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vendored-websockets
+          path: src/modules/libraries/websockets*

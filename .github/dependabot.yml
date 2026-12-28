@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # Finds a new websockets release and opens a PR changing the dev pin.
+  # The vendor-refresh workflow then regenerates the vendored copy in that same PR.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    allow:
+      - dependency-name: "websockets"
+    commit-message:
+      prefix: "chore(vendor)"
+    labels:
+      - "dependencies"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
