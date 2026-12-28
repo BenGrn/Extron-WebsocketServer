@@ -10,4 +10,4 @@
 # satisfied by the controller's Python (see device_python in the manifest).
 # websockets 14.0  -> requires Python >=3.9   (current pin)
 # websockets 17.4  -> requires Python >=3.11  (latest upstream as of refresh)
-websockets==14.0
+websockets==17.4
