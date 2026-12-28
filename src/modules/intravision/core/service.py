@@ -24,7 +24,7 @@ class ServiceBase(ABC):
         self.type = type(self).__name__
         self.service_update: Event = Event(self)
         self.json_excluded_properties = [
-            'device_update',
+            'service_update',
             'json_excluded_properties'
         ]
 
