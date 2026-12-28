@@ -17,11 +17,14 @@ class ServiceUpdateEvent:
 
 class ServiceBase(ABC):
     def __init__(self, name: str = None):
+        # type is assigned first so the error below names the class that was
+        # misused, instead of raising AttributeError on an attribute that does
+        # not exist yet and hiding the real problem.
+        self.type = type(self).__name__
         if name == None:
             raise Exception(f'{self.type} instantiated without a name')
         self.id: str = str(uuid5(NAMESPACE_X500, name))
         self.name: str = name
-        self.type = type(self).__name__
         self.service_update: Event = Event(self)
         self.json_excluded_properties = [
             'service_update',

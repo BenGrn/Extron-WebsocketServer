@@ -3,7 +3,7 @@ from http import HTTPStatus
 import json
 import asyncio, threading, logging
 from typing import List, Dict, Optional
-from modules.intravision.core import System, DeviceBase, ServiceBase, SystemUpdateEvent, DeviceUpdateEvent, ServiceUpdateEvent
+from modules.evokeav.core import System, DeviceBase, ServiceBase, SystemUpdateEvent, DeviceUpdateEvent, ServiceUpdateEvent
 from modules.libraries import websockets_api
 
 _ws = websockets_api()
@@ -58,7 +58,7 @@ class WebsocketClient:
         return self.server_connection.id
 
 class WebsocketService(ServiceBase):
-    """A websocket server to provide communications from an Intravision front end to devices within a system."""
+    """A websocket server to provide communications from an EvokeAV front end to devices within a system."""
 
     def __init__(self, name):
         self._systems: List[System] = []
@@ -73,7 +73,7 @@ class WebsocketService(ServiceBase):
         self._stopping: Optional[threading.Event] = None
         self.host = ""
         self.port = 50555
-        self.behaviour = self.intravision_control_behaviour
+        self.behaviour = self.evokeav_control_behaviour
         self.quiet_logger = logging.getLogger("Quiet")
         self.quiet_logger.setLevel(logging.WARNING)
         super().__init__(name)
@@ -270,7 +270,7 @@ class WebsocketService(ServiceBase):
             await asyncio.get_running_loop().run_in_executor(None, stopping.wait)
         logging.info(f'Websocket on port {self.port} stopped')
 
-    async def intravision_control_behaviour(self, websocket: ServerConnection) -> None:
+    async def evokeav_control_behaviour(self, websocket: ServerConnection) -> None:
         logging.info(f'{websocket.id} Connected from {websocket.remote_address}')
         try:
             async for message in websocket:
