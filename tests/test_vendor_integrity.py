@@ -3,7 +3,7 @@
 Run from the repository root:  python3 tests/test_vendor_integrity.py
 """
 
-import json, os, subprocess, sys
+import json, os, re, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(REPO, 'src')
@@ -73,10 +73,44 @@ def main() -> int:
     check('facade version matches the pinned version', api.version == manifest['version'],
           f'facade {api.version} vs manifest {manifest["version"]}')
 
-    # Advisory, not a failure: the controller's Python version is a fact only a
-    # run on the device can supply, and it caps how far the pin may be bumped.
-    if str(manifest.get('device_python', '')).startswith('TODO'):
-        print('WARN  manifest.device_python is not recorded yet - run tools/device_python_probe.py on the controller')
+    # The pin must be something the controller can actually import. The version
+    # is a fact only a run on the device can supply; until then it is an
+    # assumption, and refresh_vendor.py refuses anything above it.
+    sys.path.insert(0, os.path.join(REPO, 'scripts'))
+    import importlib.util as spec_loader
+    spec = spec_loader.spec_from_file_location('refresh_vendor', os.path.join(REPO, 'scripts', 'refresh_vendor.py'))
+    refresh_vendor = spec_loader.module_from_spec(spec)
+    spec.loader.exec_module(refresh_vendor)
+
+    ceiling = refresh_vendor.device_ceiling(manifest)
+    check('manifest records a device Python version', ceiling is not None,
+          str(manifest.get('device_python', '')))
+    check('pinned release is importable on the controller\'s Python',
+          not refresh_vendor.exceeds_device_ceiling(manifest.get('requires_python', ''), manifest),
+          f'pin requires {manifest.get("requires_python")}, controller is {manifest.get("device_python")}')
+    for version, requires in (('14.0', '>=3.9'), ('17.4', '>=3.11')):
+        check(f'guard allows {version} ({requires}) on the recorded controller',
+              not refresh_vendor.exceeds_device_ceiling(requires, manifest),
+              f'controller {refresh_vendor.manifest_ceiling_or_todo(manifest)}')
+    check('guard refuses a release above the controller',
+          refresh_vendor.exceeds_device_ceiling('>=3.12', manifest),
+          f'a >=3.12 release must not be vendored onto {manifest.get("device_python")}')
+
+    # CI must not claim coverage of an interpreter the device cannot run: the
+    # matrix floor is the controller's version, not upstream's floor.
+    workflow = os.path.join(REPO, '.github', 'workflows', 'tests.yml')
+    if ceiling and os.path.exists(workflow):
+        matrix = re.search(r'python-version:\s*\[([^\]]+)\]', open(workflow).read())
+        versions = sorted(tuple(int(p) for p in re.search(r'\d+\.\d+', v).group(0).split('.'))
+                          for v in re.findall(r'"[^"]+"', matrix.group(1))) if matrix else []
+        check('CI matrix does not test below the controller\'s Python',
+              bool(versions) and versions[0] >= ceiling,
+              f'matrix {[".".join(map(str, v)) for v in versions]} vs controller {refresh_vendor.manifest_ceiling_or_todo(manifest)}')
+    else:
+        print('WARN  no CI matrix to compare against the recorded device_python')
+
+    if not manifest.get('device_python_source'):
+        print('WARN  manifest.device_python has no source note - record where the version came from')
 
     failures = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failures)}/{len(results)} checks passed")

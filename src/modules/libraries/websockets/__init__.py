@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import typing
+# Importing the typing module would conflict with websockets.typing.
+from typing import TYPE_CHECKING
 
 from .imports import lazy_import
 from .version import version as __version__  # noqa: F401
@@ -10,11 +11,18 @@ __all__ = [
     # .asyncio.client
     "connect",
     "unix_connect",
+    "ClientConnection",
+    # .asyncio.router
+    "route",
+    "unix_route",
+    "Router",
     # .asyncio.server
     "basic_auth",
     "broadcast",
     "serve",
     "unix_serve",
+    "ServerConnection",
+    "Server",
     # .client
     "ClientProtocol",
     # .datastructures
@@ -27,13 +35,20 @@ __all__ = [
     "ConnectionClosedError",
     "ConnectionClosedOK",
     "DuplicateParameter",
+    "HeaderLineTooLong",
     "InvalidHandshake",
     "InvalidHeader",
     "InvalidHeaderFormat",
     "InvalidHeaderValue",
+    "InvalidMessage",
+    "InvalidMethod",
     "InvalidOrigin",
     "InvalidParameterName",
     "InvalidParameterValue",
+    "InvalidProtocol",
+    "InvalidProxy",
+    "InvalidProxyMessage",
+    "InvalidProxyStatus",
     "InvalidState",
     "InvalidStatus",
     "InvalidUpgrade",
@@ -41,8 +56,25 @@ __all__ = [
     "NegotiationError",
     "PayloadTooBig",
     "ProtocolError",
+    "ProxyError",
+    "RequestLineTooLong",
     "SecurityError",
+    "StatusLineTooLong",
+    "TooManyFragments",
+    "TooManyHeaders",
     "WebSocketException",
+    # .frames
+    "Close",
+    "CloseCode",
+    "Frame",
+    "Opcode",
+    # .http11
+    "Request",
+    "Response",
+    # .protocol
+    "Protocol",
+    "Side",
+    "State",
     # .server
     "ServerProtocol",
     # .typing
@@ -56,9 +88,17 @@ __all__ = [
 ]
 
 # When type checking, import non-deprecated aliases eagerly. Else, import on demand.
-if typing.TYPE_CHECKING:
-    from .asyncio.client import connect, unix_connect
-    from .asyncio.server import basic_auth, broadcast, serve, unix_serve
+if TYPE_CHECKING:
+    from .asyncio.client import ClientConnection, connect, unix_connect
+    from .asyncio.router import Router, route, unix_route
+    from .asyncio.server import (
+        Server,
+        ServerConnection,
+        basic_auth,
+        broadcast,
+        serve,
+        unix_serve,
+    )
     from .client import ClientProtocol
     from .datastructures import Headers, HeadersLike, MultipleValuesError
     from .exceptions import (
@@ -67,13 +107,20 @@ if typing.TYPE_CHECKING:
         ConnectionClosedError,
         ConnectionClosedOK,
         DuplicateParameter,
+        HeaderLineTooLong,
         InvalidHandshake,
         InvalidHeader,
         InvalidHeaderFormat,
         InvalidHeaderValue,
+        InvalidMessage,
+        InvalidMethod,
         InvalidOrigin,
         InvalidParameterName,
         InvalidParameterValue,
+        InvalidProtocol,
+        InvalidProxy,
+        InvalidProxyMessage,
+        InvalidProxyStatus,
         InvalidState,
         InvalidStatus,
         InvalidUpgrade,
@@ -81,9 +128,17 @@ if typing.TYPE_CHECKING:
         NegotiationError,
         PayloadTooBig,
         ProtocolError,
+        ProxyError,
+        RequestLineTooLong,
         SecurityError,
+        StatusLineTooLong,
+        TooManyFragments,
+        TooManyHeaders,
         WebSocketException,
     )
+    from .frames import Close, CloseCode, Frame, Opcode
+    from .http11 import Request, Response
+    from .protocol import Protocol, Side, State
     from .server import ServerProtocol
     from .typing import (
         Data,
@@ -101,11 +156,18 @@ else:
             # .asyncio.client
             "connect": ".asyncio.client",
             "unix_connect": ".asyncio.client",
+            "ClientConnection": ".asyncio.client",
+            # .asyncio.router
+            "route": ".asyncio.router",
+            "unix_route": ".asyncio.router",
+            "Router": ".asyncio.router",
             # .asyncio.server
             "basic_auth": ".asyncio.server",
             "broadcast": ".asyncio.server",
             "serve": ".asyncio.server",
             "unix_serve": ".asyncio.server",
+            "ServerConnection": ".asyncio.server",
+            "Server": ".asyncio.server",
             # .client
             "ClientProtocol": ".client",
             # .datastructures
@@ -118,13 +180,20 @@ else:
             "ConnectionClosedError": ".exceptions",
             "ConnectionClosedOK": ".exceptions",
             "DuplicateParameter": ".exceptions",
+            "HeaderLineTooLong": ".exceptions",
             "InvalidHandshake": ".exceptions",
             "InvalidHeader": ".exceptions",
             "InvalidHeaderFormat": ".exceptions",
             "InvalidHeaderValue": ".exceptions",
+            "InvalidMessage": ".exceptions",
+            "InvalidMethod": ".exceptions",
             "InvalidOrigin": ".exceptions",
             "InvalidParameterName": ".exceptions",
             "InvalidParameterValue": ".exceptions",
+            "InvalidProtocol": ".exceptions",
+            "InvalidProxy": ".exceptions",
+            "InvalidProxyMessage": ".exceptions",
+            "InvalidProxyStatus": ".exceptions",
             "InvalidState": ".exceptions",
             "InvalidStatus": ".exceptions",
             "InvalidUpgrade": ".exceptions",
@@ -132,8 +201,25 @@ else:
             "NegotiationError": ".exceptions",
             "PayloadTooBig": ".exceptions",
             "ProtocolError": ".exceptions",
+            "ProxyError": ".exceptions",
+            "RequestLineTooLong": ".exceptions",
             "SecurityError": ".exceptions",
+            "StatusLineTooLong": ".exceptions",
+            "TooManyFragments": ".exceptions",
+            "TooManyHeaders": ".exceptions",
             "WebSocketException": ".exceptions",
+            # .frames
+            "Close": ".frames",
+            "CloseCode": ".frames",
+            "Frame": ".frames",
+            "Opcode": ".frames",
+            # .http11
+            "Request": ".http11",
+            "Response": ".http11",
+            # .protocol
+            "Protocol": ".protocol",
+            "Side": ".protocol",
+            "State": ".protocol",
             # .server
             "ServerProtocol": ".server",
             # .typing
@@ -146,12 +232,7 @@ else:
             "Subprotocol": ".typing",
         },
         deprecated_aliases={
-            # deprecated in 9.0 - 2021-09-01
-            "framing": ".legacy",
-            "handshake": ".legacy",
-            "parse_uri": ".uri",
-            "WebSocketURI": ".uri",
-            # deprecated in 14.0
+            # deprecated in 14.0 - 2024-11-09
             # .legacy.auth
             "BasicAuthWebSocketServerProtocol": ".legacy.auth",
             "basic_auth_protocol_factory": ".legacy.auth",
@@ -159,7 +240,6 @@ else:
             "WebSocketClientProtocol": ".legacy.client",
             # .legacy.exceptions
             "AbortHandshake": ".legacy.exceptions",
-            "InvalidMessage": ".legacy.exceptions",
             "InvalidStatusCode": ".legacy.exceptions",
             "RedirectHandshake": ".legacy.exceptions",
             "WebSocketProtocolError": ".legacy.exceptions",

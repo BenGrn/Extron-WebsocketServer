@@ -98,14 +98,23 @@ pip install -r requirements-dev.txt     # the pinned upstream release, dev side 
 `src/modules/libraries/websockets.vendor.json`; Dependabot opens a PR when
 upstream releases something new and the vendor workflow regenerates the copy.
 
+Dependabot cannot see the controller - it reads the dev pin and the interpreter its
+own CI declares - so its proposal is a candidate, not an instruction.
+`refresh_vendor.py` refuses any release whose `requires_python` exceeds
+`manifest.device_python`, and `--check` fails if the vendored copy already does.
+
+The pin is **websockets 17.4** (`requires_python >= 3.11`) against a recorded
+`device_python` of **3.11**. That 3.11 is an assumption about the IPCP Pro 255Q xi
+deployment, stated in `device_python_source`; it has not been read off the device.
+
 ## Deploying
 
 `WebsocketServer-certification.dat` is the built project artefact. Deploy with
 Extron Global Configurator / Software ToolWorks against the controller named in
 `WebsocketServer.json` (`192.168.3.29` on LAN, `192.168.254.250` on AVLAN).
-Before changing the dependency pin, record the controller's Python version with
-`tools/device_python_probe.py` and write it into `device_python` in the manifest
-- that value caps which releases can be vendored at all.
+Run `tools/device_python_probe.py` on the controller once and write what it reports
+into `device_python` in the manifest - that value caps which releases can be
+vendored at all, and the pin currently assumes it is 3.11.
 
 ## Current state to know about
 

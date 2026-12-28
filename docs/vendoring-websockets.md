@@ -39,18 +39,25 @@ PyPI, extracts `src/websockets/`, applies the prune list and any patches in
 `src/modules/libraries/patches/`, smoke-tests the imports this project actually
 uses, stages the result, and only then replaces the vendor tree.
 
-The prune list keeps the device copy small: 632 KB / 44 files full, 360 KB / 29
-files with `--trim` (drops `sync/` and `legacy/`, which `websockets.asyncio` never
-imports). Trim is verified by the smoke test, not assumed.
+The prune list keeps the device copy small. For 17.4: 28 files / 384 KB with
+`--trim`, which drops `sync/`, `legacy/` and `trio/` (the trio backend imports the
+third-party `trio` package the controller cannot install) plus the `cli.py` command
+line entry. Trim is verified by the smoke test, not assumed.
 
 ## 4. Dependabot finds the update, CI proves it
 
-`requirements-dev.txt` pins `websockets==14.0` on the dev side and must equal the
+`requirements-dev.txt` pins `websockets==17.4` on the dev side and must equal the
 manifest `version`. Dependabot (`.github/dependabot.yml`) opens a PR when upstream
 releases something new; `websockets-vendor.yml` then runs `--check`, the functional
 suite and the integrity suite. Because the dev pin installs the *real* package and
 the facade prefers it (see below), a PR that breaks the API fails there, before a
 new version is ever pushed onto a device that cannot update itself.
+
+Dependabot reads `requirements-dev.txt` and the interpreter its own CI declares -
+it has no view of the controller, so it proposes whatever upstream just released.
+That makes a Dependabot bump a candidate, not an instruction. The ceiling is
+enforced here instead: `--check` and every refresh compare the release's
+`requires_python` against `manifest.device_python` and refuse to vendor past it.
 
 Bumping across majors needs care: `websockets.legacy` was deprecated/removed in 14
 and `serve` now lives in `websockets.asyncio`. `process_request` / `Request.respond`
@@ -58,10 +65,20 @@ behaviour is re-tested at each major rather than assumed.
 
 ## The version ceiling is the device, not PyPI
 
-Upstream 17.4 requires Python >= 3.11; 14.0 requires >= 3.9. Track the newest
-release the controller can actually import, not the newest release. Run
-`tools/device_python_probe.py` on the device once, write the reported version into
-`device_python`, and cap the band in `requirements-dev.txt` accordingly.
+`device_python` is recorded as **3.11** on the assumption that the IPCP Pro 255Q xi
+deployment targets that version; `device_python_source` in the manifest says it is
+an assumption, and `tools/device_python_probe.py` on the controller should confirm
+it before the ceiling is ever raised.
+
+| Release | requires_python | Status |
+|---|---|---|
+| 14.0 | >= 3.9 | previous pin |
+| 17.4 | >= 3.11 | current pin |
+| any future >= 3.12 release | >= 3.12 | refused by the guard |
+
+Track the newest release the controller can actually import, not the newest release.
+If the probe reports a different version, change `device_python` first and let the
+guard decide what may be vendored.
 
 ## Import through the facade
 

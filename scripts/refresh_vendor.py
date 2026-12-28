@@ -17,7 +17,7 @@ Usage
 
 from __future__ import annotations
 
-import argparse, hashlib, io, json, os, subprocess, sys, tarfile, tempfile, urllib.request
+import argparse, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile, urllib.request
 from datetime import datetime, timezone
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -35,11 +35,13 @@ PACKAGE = 'websockets'
 # stubs, CLI entry point, and the upstream test/docs tree.
 DEFAULT_PRUNE = [
     '__pycache__', '*.pyc', '*.pyo', '*.c', '*.pyx', '*.pyi', 'py.typed',
-    '__main__.py', 'tests', 'docs', 'examples', '*.md',
+    '__main__.py', 'cli.py', 'tests', 'docs', 'examples', '*.md',
 ]
 # Optional deeper trim: websockets.asyncio does not import these, but the trim
 # is only accepted if the smoke test in step 4 still imports what the project uses.
-TRIM_PACKAGES = ['sync', 'legacy']
+# 'sync'/'legacy' are the retired API; 'trio' is the other backend and imports
+# the third-party trio package, which the controller cannot install.
+TRIM_PACKAGES = ['sync', 'legacy', 'trio']
 
 
 def log(msg: str) -> None:
@@ -54,6 +56,48 @@ def fail(msg: str) -> None:
 # --------------------------------------------------------------------------- #
 # PyPI access
 # --------------------------------------------------------------------------- #
+DEVICE_PYTHON_TODO = 'TODO: record sys.version from the controller (tools/device_python_probe.py)'
+
+
+def device_ceiling(manifest: dict) -> tuple | None:
+    """The controller's Python as (major, minor), or None when it is not recorded.
+
+    Kept lenient because the field also carries a TODO string and may later read
+    like "3.11 (probed 2026-12-28)" - only the first X.Y in it is used.
+    """
+    match = re.search(r'\d+\.\d+', str(manifest.get('device_python') or ''))
+    return tuple(int(part) for part in match.group(0).split('.')) if match else None
+
+
+def requires_python_version(requires: str) -> tuple | None:
+    """The minimum interpreter a release asks for, from a specifier like ">=3.11"."""
+    match = re.search(r'>=\s*(\d+\.\d+)', requires or '')
+    return tuple(int(part) for part in match.group(1).split('.')) if match else None
+
+
+def exceeds_device_ceiling(requires: str, manifest: dict) -> bool:
+    ceiling = device_ceiling(manifest)
+    minimum = requires_python_version(requires)
+    return bool(ceiling and minimum and minimum > ceiling)
+
+
+def manifest_ceiling_or_todo(manifest: dict) -> str:
+    ceiling = device_ceiling(manifest)
+    return '.'.join(str(part) for part in ceiling) if ceiling else 'unrecorded'
+
+
+def license_of(info: dict) -> str:
+    """PyPI moved the licence out of `license`: newer releases expose it as
+    `license_expression`, or only through the classifiers."""
+    expression = info.get('license_expression') or info.get('license')
+    if expression:
+        return str(expression).strip()
+    for classifier in info.get('classifiers') or []:
+        if classifier.startswith('License ::'):
+            return classifier.split(' :: ')[-1].strip()
+    return ''
+
+
 def release_info(version: str | None) -> dict:
     url = PYPI_VERSION_JSON.format(package=PACKAGE, version=version) if version else PYPI_JSON.format(package=PACKAGE)
     with urllib.request.urlopen(url, timeout=30) as response:
@@ -66,7 +110,7 @@ def release_info(version: str | None) -> dict:
     return {
         'version': info['version'],
         'requires_python': info.get('requires_python') or '',
-        'license': info.get('license') or '',
+        'license': license_of(info),
         'filename': sdist['filename'],
         'url': sdist['url'],
         'sha256': sdist['digests']['sha256'],
@@ -229,6 +273,9 @@ def main() -> int:
     parser.add_argument('--trim', action='store_true', help=f'also drop {", ".join(TRIM_PACKAGES)} subpackages')
     parser.add_argument('--list-versions', action='store_true', help='list available releases')
     parser.add_argument('--test', action='store_true', help='run tests/<test suite> afterwards')
+    parser.add_argument('--ignore-device-ceiling', action='store_true',
+                        help=f'allow a release whose requires_python the controller cannot satisfy (default: refuse). '
+                             f'The ceiling is manifest.device_python, currently {manifest_ceiling_or_todo(load_manifest())}')
     args = parser.parse_args()
 
     if args.list_versions:
@@ -253,10 +300,22 @@ def main() -> int:
         problems = smoke_test(VENDOR_PARENT)
         if problems:
             fail('vendored tree is incomplete:\n  ' + '\n  '.join(problems))
+        if exceeds_device_ceiling(manifest.get('requires_python', ''), manifest):
+            fail(f'websockets {manifest["version"]} requires Python {manifest["requires_python"]}, but '
+                 f'manifest.device_python is {manifest_ceiling_or_todo(manifest)}. The controller cannot run '
+                 f'this copy; re-pin to a release the device satisfies.')
         log(f'OK: websockets {manifest["version"]} matches manifest ({len(tree)} files, {digest[:12]}...)')
         return 0
 
     info = release_info(pin)
+    if exceeds_device_ceiling(info['requires_python'], manifest):
+        message = (f'{PACKAGE} {info["version"]} requires Python {info["requires_python"]}, but the controller '
+                   f'reports Python {manifest_ceiling_or_todo(manifest)} (manifest.device_python). '
+                   f'Refuse to vendor a copy the device cannot import.')
+        if args.ignore_device_ceiling:
+            log(f'WARN: {message} - continuing because --ignore-device-ceiling was given.')
+        else:
+            fail(message + ' Override with --ignore-device-ceiling if the recorded version is wrong.')
     log(f'Downloading {info["filename"]} (sha256 {info["sha256"][:12]}...)')
     blob = download(info['url'], info['sha256'])
     files = sdist_files(blob)

@@ -17,7 +17,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.9", "3.12"]
+        # The floor is the controller's Python (device_python in
+        # src/modules/libraries/websockets.vendor.json), not the oldest version
+        # upstream happens to support. 3.11 is what the IPCP Pro 255Q xi targets;
+        # 3.12 proves the vendored copy is not depending on that exact release.
+        # Testing below the floor is not extra coverage - it fails on code the
+        # device could never run, and hides whether the supported one passes.
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
