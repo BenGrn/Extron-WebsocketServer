@@ -1,0 +1,13 @@
+# Development-only requirements. The controller never runs pip; the runtime copy
+# of websockets lives in src/modules/libraries/websockets and is described by
+# src/modules/libraries/websockets.vendor.json.
+#
+# Keep this pin identical to "version" in that manifest. scripts/refresh_vendor.py
+# re-vendors from the artefact this pin names, and Dependabot opens a PR here
+# when upstream releases a new version.
+#
+# Band upper bound: set it to the newest release whose requires_python is
+# satisfied by the controller's Python (see device_python in the manifest).
+# websockets 14.0  -> requires Python >=3.9   (current pin)
+# websockets 17.4  -> requires Python >=3.11  (latest upstream as of refresh)
+websockets==14.0

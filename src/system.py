@@ -14,7 +14,11 @@ import asyncio, threading
 # Extron Library imports
 
 # Project imports
-from modules.libraries.websockets.asyncio.server import serve, ServerConnection
+from modules.libraries import websockets_api
+
+_ws = websockets_api()
+serve = _ws.serve
+ServerConnection = _ws.ServerConnection
 
 def Initialize():
     #Create websocket listen thread
