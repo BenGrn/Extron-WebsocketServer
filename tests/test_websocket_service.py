@@ -8,7 +8,7 @@ import asyncio, json, logging, os, sys, threading
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src')
 sys.path.insert(0, SRC)
 
-from modules.intravision.core import DeviceBase, ServiceBase, System          # noqa: E402
+from modules.evokeav.core import DeviceBase, ServiceBase, System          # noqa: E402
 from modules.services import WebsocketService                                  # noqa: E402
 from modules.libraries import websockets_api                                     # noqa: E402
 

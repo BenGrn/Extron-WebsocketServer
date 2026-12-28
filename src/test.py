@@ -1,5 +1,5 @@
 import logging, json
-from modules.intravision.core import DeviceBase, DeviceSerialization, System
+from modules.evokeav.core import DeviceBase, DeviceSerialization, System
 from modules.devices import DeviceA, DeviceB
 from modules.services import WebsocketService
 

@@ -1,4 +1,4 @@
-from modules.intravision.core.device import DeviceBase
+from modules.evokeav.core.device import DeviceBase
 
 
 class DeviceB(DeviceBase):
