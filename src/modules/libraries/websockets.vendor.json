@@ -1,12 +1,24 @@
 {
   "package": "websockets",
-  "version": "14.0",
-  "requires_python": ">=3.9",
+  "version": "17.4",
+  "requires_python": ">=3.11",
   "license": "BSD-3-Clause",
   "license_file": "websockets/LICENSE",
-  "source_url": "https://files.pythonhosted.org/packages/d5/95/9ec3ef89770eaf437ec3a6aa18d07aa29215419009e3330fd1031ff2f162/websockets-14.0.tar.gz",
-  "sdist_sha256": "be90aa6dab180fed523c0c10a6729ad16c9ba79067402d01a4d8aa7ce48d4084",
-  "released_on": "2024-11-09",
+  "source_url": "https://files.pythonhosted.org/packages/75/79/590c5f0cc7d1661195aeefccb0e342b79f4c77d368d526d028821a390332/websockets-17.4.tar.gz",
+  "sdist_sha256": "09d3939b70df0c8ad2da145ebd50978bccaee1d565e838b0e7921a34d38571eb",
+  "released_on": "2026-10-30",
+  "trim": [
+    "sync",
+    "legacy",
+    "trio"
+  ],
+  "patches": [],
+  "files": 28,
+  "tree_sha256": "54c7f8cee69b8e07b6b17ef030ee1b4b61153739650eedb779dd17f0afa50145",
+  "refreshed_on": "2026-12-28T15:52:32+11:00",
+  "device_python": "3.11",
+  "notes": "Vendored pure-Python copy. Never edit by hand: refresh with scripts/refresh_vendor.py.",
+  "device_python_source": "assumption: the IPCP Pro 255Q xi project targets Python 3.11. Confirm with tools/device_python_probe.py before raising the ceiling.",
   "prune": [
     "__pycache__",
     "*.pyc",
@@ -16,19 +28,10 @@
     "*.pyi",
     "py.typed",
     "__main__.py",
+    "cli.py",
     "tests",
     "docs",
     "examples",
     "*.md"
-  ],
-  "trim": [
-    "sync",
-    "legacy"
-  ],
-  "patches": [],
-  "files": 29,
-  "tree_sha256": "e9b9f44db84b5e54cf32d1c378f838bf26bf3474170b1c7924e685b0b1f26e56",
-  "refreshed_on": "2026-12-28T13:57:30+11:00",
-  "device_python": "TODO: record sys.version from the controller (tools/device_python_probe.py)",
-  "notes": "Vendored pure-Python copy. Never edit by hand: refresh with scripts/refresh_vendor.py."
+  ]
 }

@@ -9,11 +9,22 @@ from collections.abc import Generator
 from typing import Callable
 
 from .datastructures import Headers
-from .exceptions import SecurityError
+from .exceptions import (
+    HeaderLineTooLong,
+    RequestLineTooLong,
+    SecurityError,
+    StatusLineTooLong,
+    TooManyHeaders,
+)
 from .version import version as websockets_version
 
 
-__all__ = ["SERVER", "USER_AGENT", "Request", "Response"]
+__all__ = [
+    "SERVER",
+    "USER_AGENT",
+    "Request",
+    "Response",
+]
 
 
 PYTHON_VERSION = "{}.{}".format(*sys.version_info)
@@ -42,7 +53,7 @@ MAX_LINE_LENGTH = int(os.environ.get("WEBSOCKETS_MAX_LINE_LENGTH", "8192"))
 MAX_BODY_SIZE = int(os.environ.get("WEBSOCKETS_MAX_BODY_SIZE", "1_048_576"))  # 1 MiB
 
 
-def d(value: bytes) -> str:
+def d(value: bytes | bytearray) -> str:
     """
     Decode a bytestring for interpolating into an error message.
 
@@ -69,19 +80,42 @@ _token_re = re.compile(rb"[-!#$%&\'*+.^_`|~0-9a-zA-Z]+")
 
 _value_re = re.compile(rb"[\x09\x20-\x7e\x80-\xff]*")
 
+# Regexes for validating status codes and numeric header values.
+# Set a lower limit than default_max_str_digits; 1 EB is plenty.
+
+# Content-Length = 1*DIGIT
+# See https://datatracker.ietf.org/doc/html/rfc9110#section-8.6
+
+_digits_re = re.compile(rb"[0-9]{1,18}")
+
+# chunk-size = 1*HEXDIG
+# See https://datatracker.ietf.org/doc/html/rfc9112#section-7.1
+
+_hexdigits_re = re.compile(rb"[0-9a-fA-F]{1,15}")
+
 
 @dataclasses.dataclass
 class Request:
     """
     WebSocket handshake request.
 
+    ``method`` and ``path`` must contain only ASCII characters. ``headers``
+    should contain only ASCII characters; however, non-ASCII header values are
+    tolerated and encoded as ISO-8859-1.
+
     Attributes:
         path: Request path, including optional query.
         headers: Request headers.
+        method: Request method; WebSocket handshake requests use GET.
+        protocol: Request protocol; WebSocket handshake requests use HTTP/1.1.
     """
 
     path: str
     headers: Headers
+    # method and protocol have a default value, so they're declared after path
+    # and headers which don't.
+    method: str = "GET"
+    protocol: str = "HTTP/1.1"
     # body isn't useful is the context of this library.
 
     _exception: Exception | None = None
@@ -89,8 +123,7 @@ class Request:
     @property
     def exception(self) -> Exception | None:  # pragma: no cover
         warnings.warn(  # deprecated in 10.3 - 2022-04-17
-            "Request.exception is deprecated; "
-            "use ServerProtocol.handshake_exc instead",
+            "Request.exception is deprecated; use ServerProtocol.handshake_exc instead",
             DeprecationWarning,
         )
         return self._exception
@@ -98,21 +131,23 @@ class Request:
     @classmethod
     def parse(
         cls,
-        read_line: Callable[[int], Generator[None, None, bytes]],
+        read_line: Callable[
+            [int, type[Exception]], Generator[None, None, bytes | bytearray]
+        ],
     ) -> Generator[None, None, Request]:
         """
         Parse a WebSocket handshake request.
 
         This is a generator-based coroutine.
 
-        The request path isn't URL-decoded or validated in any way.
+        The request method and path must contain only ASCII characters. The
+        request path isn't URL-decoded or validated in any way. Request headers
+        should contain only ASCII characters; however, non-ASCII header values
+        are tolerated and decoded with ISO-8859-1.
 
-        The request path and headers are expected to contain only ASCII
-        characters. Other characters are represented with surrogate escapes.
-
-        :meth:`parse` doesn't attempt to read the request body because
-        WebSocket handshake requests don't have one. If the request contains a
-        body, it may be read from the data stream after :meth:`parse` returns.
+        :meth:`parse` doesn't read the request body because WebSocket handshake
+        requests don't have one. If the request contains a body, it may be read
+        from the data stream after :meth:`parse` returns.
 
         Args:
             read_line: Generator-based coroutine that reads a LF-terminated
@@ -120,32 +155,40 @@ class Request:
 
         Raises:
             EOFError: If the connection is closed without a full HTTP request.
-            SecurityError: If the request exceeds a security limit.
+            RequestLineTooLong: If the request line is too long.
+            HeaderLineTooLong: If a header line is too long.
+            TooManyHeaders: If there are too many headers.
+            UnicodeDecodeError: If the request method or path isn't ASCII.
             ValueError: If the request isn't well formatted.
+            NotImplementedError: If the request uses Transfer-Encoding.
 
         """
         # https://datatracker.ietf.org/doc/html/rfc7230#section-3.1.1
 
-        # Parsing is simple because fixed values are expected for method and
-        # version and because path isn't checked. Since WebSocket software tends
-        # to implement HTTP/1.1 strictly, there's little need for lenient parsing.
+        # Parsing is simple because a fixed value is expected for the version
+        # and because path isn't checked. Since WebSocket libraries generally
+        # implement HTTP/1.1 strictly, there's little need for lenient parsing.
 
         try:
-            request_line = yield from parse_line(read_line)
+            request_line = yield from parse_line(read_line, RequestLineTooLong)
         except EOFError as exc:
             raise EOFError("connection closed while reading HTTP request line") from exc
 
         try:
-            method, raw_path, protocol = request_line.split(b" ", 2)
+            raw_method, raw_path, raw_protocol = request_line.split(b" ", 2)
         except ValueError:  # not enough values to unpack (expected 3, got 1-2)
             raise ValueError(f"invalid HTTP request line: {d(request_line)}") from None
-        if protocol != b"HTTP/1.1":
+        if raw_protocol not in [b"HTTP/1.1", b"HTTP/1.0"]:
             raise ValueError(
-                f"unsupported protocol; expected HTTP/1.1: {d(request_line)}"
+                f"unsupported protocol; expected HTTP/1.1 or HTTP/1.0: "
+                f"{d(request_line)}"
             )
-        if method != b"GET":
-            raise ValueError(f"unsupported HTTP method; expected GET; got {d(method)}")
-        path = raw_path.decode("ascii", "surrogateescape")
+        method = raw_method.decode("ascii")
+        protocol = raw_protocol.decode("ascii")
+
+        # RFC 9110 defers the definition of URIs to RFC 3986, which allows only
+        # a subset of ASCII. Non-ASCII IRIs must be UTF-8 then percent-encoded.
+        path = raw_path.decode("ascii")
 
         headers = yield from parse_headers(read_line)
 
@@ -154,19 +197,23 @@ class Request:
         if "Transfer-Encoding" in headers:
             raise NotImplementedError("transfer codings aren't supported")
 
-        if "Content-Length" in headers:
+        # Some devices send a Content-Length header with a value of 0.
+        # Reject any other value. For technical correctness, accept
+        # multiple Content-Length headers, all with a value of 0.
+        if not set(headers.get_all("Content-Length")) <= {"0"}:
             raise ValueError("unsupported request body")
 
-        return cls(path, headers)
+        return cls(path, headers, method, protocol)
 
     def serialize(self) -> bytes:
         """
         Serialize a WebSocket handshake request.
 
         """
-        # Since the request line and headers only contain ASCII characters,
-        # we can keep this simple.
-        request = f"GET {self.path} HTTP/1.1\r\n".encode()
+        # Methods are hardcoded and always ASCII. Non-ASCII paths are converted
+        # from URI to IRI and percent-encoded. Enforce ASCII as a safety net.
+        request_line = f"{self.method} {self.path} {self.protocol}\r\n"
+        request = request_line.encode("ascii")
         request += self.headers.serialize()
         return request
 
@@ -176,18 +223,22 @@ class Response:
     """
     WebSocket handshake response.
 
+    ``reason_phrase`` and ``headers`` should contain only ASCII characters;
+    however, non-ASCII reason phrases and header values are tolerated and
+    encoded as ISO-8859-1.
+
     Attributes:
         status_code: Response code.
         reason_phrase: Response reason.
         headers: Response headers.
-        body: Response body, if any.
+        body: Response body.
 
     """
 
     status_code: int
     reason_phrase: str
     headers: Headers
-    body: bytes | None = None
+    body: bytes | bytearray = b""
 
     _exception: Exception | None = None
 
@@ -203,17 +254,23 @@ class Response:
     @classmethod
     def parse(
         cls,
-        read_line: Callable[[int], Generator[None, None, bytes]],
-        read_exact: Callable[[int], Generator[None, None, bytes]],
-        read_to_eof: Callable[[int], Generator[None, None, bytes]],
+        read_line: Callable[
+            [int, type[Exception]], Generator[None, None, bytes | bytearray]
+        ],
+        read_exact: Callable[[int], Generator[None, None, bytes | bytearray]],
+        read_to_eof: Callable[
+            [int, type[Exception]], Generator[None, None, bytes | bytearray]
+        ],
+        proxy: bool = False,
     ) -> Generator[None, None, Response]:
         """
         Parse a WebSocket handshake response.
 
         This is a generator-based coroutine.
 
-        The reason phrase and headers are expected to contain only ASCII
-        characters. Other characters are represented with surrogate escapes.
+        The reason phrase and headers should contain only ASCII characters;
+        however, non-ASCII reason phrases and header values are tolerated and
+        decoded as ISO-8859-1.
 
         Args:
             read_line: Generator-based coroutine that reads a LF-terminated
@@ -225,15 +282,20 @@ class Response:
 
         Raises:
             EOFError: If the connection is closed without a full HTTP response.
-            SecurityError: If the response exceeds a security limit.
+            StatusLineTooLong: If the status line is too long.
+            HeaderLineTooLong: If a header line is too long.
+            TooManyHeaders: If there are too many headers.
+            SecurityError: If the response body exceeds a security limit.
             LookupError: If the response isn't well formatted.
             ValueError: If the response isn't well formatted.
+            NotImplementedError: If the response uses Transfer-Encoding, and
+                it isn't "chunked".
 
         """
         # https://datatracker.ietf.org/doc/html/rfc7230#section-3.1.2
 
         try:
-            status_line = yield from parse_line(read_line)
+            status_line = yield from parse_line(read_line, StatusLineTooLong)
         except EOFError as exc:
             raise EOFError("connection closed while reading HTTP status line") from exc
 
@@ -241,56 +303,42 @@ class Response:
             protocol, raw_status_code, raw_reason = status_line.split(b" ", 2)
         except ValueError:  # not enough values to unpack (expected 3, got 1-2)
             raise ValueError(f"invalid HTTP status line: {d(status_line)}") from None
-        if protocol != b"HTTP/1.1":
-            raise ValueError(
-                f"unsupported protocol; expected HTTP/1.1: {d(status_line)}"
-            )
-        try:
-            status_code = int(raw_status_code)
-        except ValueError:  # invalid literal for int() with base 10
+        if proxy:  # some proxies still use HTTP/1.0
+            if protocol not in [b"HTTP/1.1", b"HTTP/1.0"]:
+                raise ValueError(
+                    f"unsupported protocol; expected HTTP/1.1 or HTTP/1.0: "
+                    f"{d(status_line)}"
+                )
+        else:
+            if protocol != b"HTTP/1.1":
+                raise ValueError(
+                    f"unsupported protocol; expected HTTP/1.1: {d(status_line)}"
+                )
+        if not _digits_re.fullmatch(raw_status_code):
             raise ValueError(
                 f"invalid status code; expected integer; got {d(raw_status_code)}"
-            ) from None
+            )
+        status_code = int(raw_status_code)
         if not 100 <= status_code < 600:
             raise ValueError(
                 f"invalid status code; expected 100–599; got {d(raw_status_code)}"
             )
         if not _value_re.fullmatch(raw_reason):
             raise ValueError(f"invalid HTTP reason phrase: {d(raw_reason)}")
-        reason = raw_reason.decode("ascii", "surrogateescape")
+
+        # RFC 2616 implies ISO-8859-1. It's easy to reverse and cannot crash.
+        # Non-ASCII never worked reliably and the reason isn't useful anyway.
+        reason = raw_reason.decode("iso-8859-1")
 
         headers = yield from parse_headers(read_line)
 
-        # https://datatracker.ietf.org/doc/html/rfc7230#section-3.3.3
-
-        if "Transfer-Encoding" in headers:
-            raise NotImplementedError("transfer codings aren't supported")
-
-        # Since websockets only does GET requests (no HEAD, no CONNECT), all
-        # responses except 1xx, 204, and 304 include a message body.
-        if 100 <= status_code < 200 or status_code == 204 or status_code == 304:
-            body = None
+        body: bytes | bytearray
+        if proxy:
+            body = b""
         else:
-            content_length: int | None
-            try:
-                # MultipleValuesError is sufficiently unlikely that we don't
-                # attempt to handle it. Instead we document that its parent
-                # class, LookupError, may be raised.
-                raw_content_length = headers["Content-Length"]
-            except KeyError:
-                content_length = None
-            else:
-                content_length = int(raw_content_length)
-
-            if content_length is None:
-                try:
-                    body = yield from read_to_eof(MAX_BODY_SIZE)
-                except RuntimeError:
-                    raise SecurityError(f"body too large: over {MAX_BODY_SIZE} bytes")
-            elif content_length > MAX_BODY_SIZE:
-                raise SecurityError(f"body too large: {content_length} bytes")
-            else:
-                body = yield from read_exact(content_length)
+            body = yield from read_body(
+                status_code, headers, read_line, read_exact, read_to_eof
+            )
 
         return cls(status_code, reason, headers, body)
 
@@ -299,22 +347,53 @@ class Response:
         Serialize a WebSocket handshake response.
 
         """
-        # Since the status line and headers only contain ASCII characters,
-        # we can keep this simple.
-        response = f"HTTP/1.1 {self.status_code} {self.reason_phrase}\r\n".encode()
+        # Encode the reason phrase as ISO-8859-1 to round-trip cleanly.
+        status_line = f"HTTP/1.1 {self.status_code} {self.reason_phrase}\r\n"
+        response = status_line.encode("iso-8859-1")
         response += self.headers.serialize()
-        if self.body is not None:
-            response += self.body
+        response += self.body
         return response
 
 
+def parse_line(
+    read_line: Callable[
+        [int, type[Exception]], Generator[None, None, bytes | bytearray]
+    ],
+    too_long_exc_type: type[Exception] = SecurityError,
+) -> Generator[None, None, bytes | bytearray]:
+    """
+    Parse a single line.
+
+    CRLF is stripped from the return value.
+
+    Args:
+        read_line: Generator-based coroutine that reads a LF-terminated line
+            or raises an exception if there isn't enough data.
+        too_long_exc_type: exception to raise if the line is too long;
+            defaults to :exc:`SecurityError`.
+
+    Raises:
+        EOFError: If the connection is closed without a CRLF.
+        SecurityError: If the response exceeds a security limit.
+
+    """
+    line = yield from read_line(MAX_LINE_LENGTH, too_long_exc_type)
+    # Not mandatory but safe - https://datatracker.ietf.org/doc/html/rfc7230#section-3.5
+    if not line.endswith(b"\r\n"):
+        raise EOFError("line without CRLF")
+    return line[:-2]
+
+
 def parse_headers(
-    read_line: Callable[[int], Generator[None, None, bytes]],
+    read_line: Callable[
+        [int, type[Exception]], Generator[None, None, bytes | bytearray]
+    ],
 ) -> Generator[None, None, Headers]:
     """
     Parse HTTP headers.
 
-    Non-ASCII characters are represented with surrogate escapes.
+    Headers should contain only ASCII characters; however, non-ASCII values are
+    tolerated and decoded as ISO-8859-1.
 
     Args:
         read_line: Generator-based coroutine that reads a LF-terminated line
@@ -322,7 +401,8 @@ def parse_headers(
 
     Raises:
         EOFError: If the connection is closed without complete headers.
-        SecurityError: If the request exceeds a security limit.
+        HeaderLineTooLong: If a header line is too long.
+        TooManyHeaders: If there are too many headers.
         ValueError: If the request isn't well formatted.
 
     """
@@ -333,7 +413,7 @@ def parse_headers(
     headers = Headers()
     for _ in range(MAX_NUM_HEADERS + 1):
         try:
-            line = yield from parse_line(read_line)
+            line = yield from parse_line(read_line, HeaderLineTooLong)
         except EOFError as exc:
             raise EOFError("connection closed while reading HTTP headers") from exc
         if line == b"":
@@ -350,37 +430,76 @@ def parse_headers(
             raise ValueError(f"invalid HTTP header value: {d(raw_value)}")
 
         name = raw_name.decode("ascii")  # guaranteed to be ASCII at this point
-        value = raw_value.decode("ascii", "surrogateescape")
-        headers[name] = value
+        # Headers should be ASCII. Section 5.5 of RFC 9110 says: "Historically,
+        # HTTP allowed field content with text in the ISO-8859-1 charset." and
+        # "A recipient SHOULD treat other allowed octets in field content (i.e.,
+        # obs-text) as opaque data." ISO-8859-1 is an opaque representation of
+        # arbitrary binary data in a str object and it is easy to reverse.
+        value = raw_value.decode("iso-8859-1")
+
+        # Since we just validated raw_value, we don't need to revalidate it.
+        headers.set_insecure(name, value)
 
     else:
-        raise SecurityError("too many HTTP headers")
+        raise TooManyHeaders(f"expected no more than {MAX_NUM_HEADERS} headers")
 
     return headers
 
 
-def parse_line(
-    read_line: Callable[[int], Generator[None, None, bytes]],
-) -> Generator[None, None, bytes]:
-    """
-    Parse a single line.
+def read_body(
+    status_code: int,
+    headers: Headers,
+    read_line: Callable[
+        [int, type[Exception]], Generator[None, None, bytes | bytearray]
+    ],
+    read_exact: Callable[[int], Generator[None, None, bytes | bytearray]],
+    read_to_eof: Callable[
+        [int, type[Exception]], Generator[None, None, bytes | bytearray]
+    ],
+) -> Generator[None, None, bytes | bytearray]:
+    # https://datatracker.ietf.org/doc/html/rfc7230#section-3.3.3
 
-    CRLF is stripped from the return value.
+    # Since websockets only does GET requests (no HEAD, no CONNECT), all
+    # responses except 1xx, 204, and 304 include a message body.
+    if 100 <= status_code < 200 or status_code == 204 or status_code == 304:
+        return b""
 
-    Args:
-        read_line: Generator-based coroutine that reads a LF-terminated line
-            or raises an exception if there isn't enough data.
+    # MultipleValuesError is sufficiently unlikely that we don't attempt to
+    # handle it when accessing headers. Instead we document that its parent
+    # class, LookupError, may be raised.
+    # Conversions from str to int are protected by sys.set_int_max_str_digits.
 
-    Raises:
-        EOFError: If the connection is closed without a CRLF.
-        SecurityError: If the response exceeds a security limit.
+    elif (coding := headers.get("Transfer-Encoding")) is not None:
+        if coding != "chunked":
+            raise NotImplementedError(f"transfer coding {coding} isn't supported")
 
-    """
-    try:
-        line = yield from read_line(MAX_LINE_LENGTH)
-    except RuntimeError:
-        raise SecurityError("line too long")
-    # Not mandatory but safe - https://datatracker.ietf.org/doc/html/rfc7230#section-3.5
-    if not line.endswith(b"\r\n"):
-        raise EOFError("line without CRLF")
-    return line[:-2]
+        body = b""
+        while True:
+            chunk_size_line = yield from parse_line(read_line, SecurityError)
+            raw_chunk_size = chunk_size_line.split(b";", 1)[0]
+            if not _hexdigits_re.fullmatch(raw_chunk_size):
+                raise SecurityError(f"invalid chunk size: {d(raw_chunk_size)}")
+            chunk_size = int(raw_chunk_size, 16)
+            if chunk_size == 0:
+                break
+            if len(body) + chunk_size > MAX_BODY_SIZE:
+                raise SecurityError(
+                    f"chunk too large: {chunk_size} bytes after {len(body)} bytes"
+                )
+            body += yield from read_exact(chunk_size)
+            if (yield from read_exact(2)) != b"\r\n":
+                raise ValueError("chunk without CRLF")
+        # Read the trailer.
+        yield from parse_headers(read_line)
+        return body
+
+    elif (raw_content_length := headers.get("Content-Length")) is not None:
+        if not _digits_re.fullmatch(raw_content_length.encode("iso-8859-1")):
+            raise SecurityError(f"invalid content length: {raw_content_length}")
+        content_length = int(raw_content_length)
+        if content_length > MAX_BODY_SIZE:
+            raise SecurityError(f"body too large: {content_length} bytes")
+        return (yield from read_exact(content_length))
+
+    else:
+        return (yield from read_to_eof(MAX_BODY_SIZE, SecurityError))
